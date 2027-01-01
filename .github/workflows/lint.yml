@@ -25,7 +25,7 @@ jobs:
           go-version: stable
       - uses: actions/checkout@v7
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           args: --timeout 120s --max-same-issues 50
 
