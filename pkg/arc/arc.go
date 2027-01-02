@@ -172,12 +172,7 @@ func (c *ARCCache[K, V]) handleGhostHit(key K, value V, fromB1 bool) {
 		c.p = max(c.p-delta, 0)
 	}
 
-	// Canonical ARC: if |T1| >= p, evict from T1, else from T2
-	if c.t1.Len() >= max(1, c.p) {
-		c.evictFromT1()
-	} else {
-		c.evictFromT2()
-	}
+	c.evictIfFull()
 
 	// Insert at MRU of T2
 	e := c.t2.PushFront(&entry[K, V]{key, value})
@@ -192,47 +187,37 @@ func (c *ARCCache[K, V]) handleMiss(key K, value V) {
 	cSize := c.capacity
 	t1b1 := c.t1.Len() + c.b1.Len()
 
-	// Canonical ARC miss handling
-	if t1b1 == cSize {
-		if c.t1.Len() == cSize {
-			// Remove LRU from T1 and move to B1
-			c.evictFromT1()
-		} else if c.b1.Len() > 0 {
-			// Remove LRU from B1
-			old := c.b1.Back()
-			if old != nil {
-				oldEntry := old.Value
-				c.b1.Remove(old)
-				delete(c.b1Map, oldEntry.key)
-			}
-		}
+	// Prune ghost history independently of live entry eviction
+	if t1b1 == cSize && c.b1.Len() > 0 {
+		old := c.b1.Back()
+		c.b1.Remove(old)
+		delete(c.b1Map, old.Value.key)
 	} else if t1b1 < cSize {
 		total := c.t1.Len() + c.t2.Len() + c.b1.Len() + c.b2.Len()
-		if total >= cSize {
-			if total >= 2*cSize {
-				// Remove LRU from B2
-				if c.b2.Len() > 0 {
-					old := c.b2.Back()
-					if old != nil {
-						oldEntry := old.Value
-						c.b2.Remove(old)
-						delete(c.b2Map, oldEntry.key)
-					}
-				}
-			}
-			// Canonical ARC: if |T1| >= p, evict from T1, else from T2
-			if c.t1.Len() >= max(1, c.p) {
-				c.evictFromT1()
-			} else {
-				c.evictFromT2()
-			}
+		if total >= 2*cSize && c.b2.Len() > 0 {
+			old := c.b2.Back()
+			c.b2.Remove(old)
+			delete(c.b2Map, old.Value.key)
 		}
 	}
+
+	c.evictIfFull()
 
 	// Insert at MRU of T1
 	e := c.t1.PushFront(&entry[K, V]{key, value})
 	c.t1Map[key] = e
 	c.trimGhostLists()
+}
+
+func (c *ARCCache[K, V]) evictIfFull() {
+	if c.Len() < c.capacity {
+		return
+	}
+	if c.t1.Len() >= max(1, c.p) || c.t2.Len() == 0 {
+		c.evictFromT1()
+	} else {
+		c.evictFromT2()
+	}
 }
 
 // evictFromT1 evicts the least recently used item from T1.

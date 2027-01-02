@@ -66,6 +66,38 @@ func TestSet(t *testing.T) {
 	is.NotNil(cache.b1Map["a"])
 }
 
+func TestSetRespectsCapacity(t *testing.T) {
+	is := assert.New(t)
+	t.Parallel()
+
+	evicted := 0
+	cache := NewARCCacheWithEvictionCallback(2, func(reason base.EvictionReason, k int, v int) {
+		is.Equal(base.EvictionReasonCapacity, reason)
+		evicted++
+	})
+
+	for i := 0; i < 100; i++ {
+		cache.Set(i, i)
+		is.Equal(min(i+1, cache.Capacity()), cache.Len(), "after inserting %d", i)
+		is.True(cache.Has(i))
+		is.Equal(max(0, i+1-cache.Capacity()), evicted)
+	}
+
+	// A ghost hit after a deletion should fill the vacancy without eviction
+	is.True(cache.Delete(99))
+	cache.Set(97, 97)
+	is.Equal(2, cache.Len())
+	is.Equal(98, evicted)
+	is.True(cache.Has(98))
+	is.True(cache.Has(97))
+
+	// T1 + B1 == capacity, but dropping a ghost alone cannot free a live slot
+	cache.Set(100, 100)
+	is.Equal(2, cache.Len())
+	is.Equal(99, evicted)
+	is.True(cache.Has(100))
+}
+
 func TestGet(t *testing.T) {
 	is := assert.New(t)
 	t.Parallel()
@@ -866,7 +898,7 @@ func TestHandleMissEdgeCases(t *testing.T) {
 	cache.Set("a", 1)
 	cache.Set("b", 2)
 
-	// This should trigger the first branch in handleMiss
+	// Inserting into a full T1 should evict its oldest item
 	cache.Set("c", 3)
 
 	// Test case where t1b1 < capacity but total >= 2*capacity
@@ -906,8 +938,9 @@ func TestHandleMissWithLargeGhostLists(t *testing.T) {
 	cache.Set("final1", 1000)
 	cache.Set("final2", 2000)
 
-	// Verify cache is still functional (ARC may temporarily exceed capacity)
+	// Verify cache is still functional and bounded
 	is.Positive(cache.Len())
+	is.LessOrEqual(cache.Len(), cache.Capacity())
 }
 
 func TestHandleGhostHitEdgeCases(t *testing.T) {
@@ -1113,8 +1146,9 @@ func TestComplexARCScenarios(t *testing.T) {
 	// Test eviction from T2
 	cache.Set("key6", 4000) // Should trigger eviction from T2
 
-	// Verify cache state (ARC may temporarily exceed capacity)
+	// Verify cache state
 	is.Positive(cache.Len())
+	is.LessOrEqual(cache.Len(), cache.Capacity())
 	is.GreaterOrEqual(cache.p, 0)
 	is.LessOrEqual(cache.p, cache.capacity)
 }
@@ -1175,8 +1209,9 @@ func TestARCConcurrentAccess(t *testing.T) {
 		}
 	}
 
-	// Verify cache is still functional (ARC may temporarily exceed capacity)
+	// Verify cache is still functional and bounded
 	is.Positive(cache.Len())
+	is.LessOrEqual(cache.Len(), cache.Capacity())
 }
 
 func TestARCWithDifferentTypes(t *testing.T) {
